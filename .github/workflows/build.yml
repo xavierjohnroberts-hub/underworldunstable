@@ -11,7 +11,8 @@ jobs:
           java-version: '25'
       - run: |
           mkdir -p src/main/java/smp/underworld src/main/resources
-          cp UnderworldPlugin.java Generator.java src/main/java/smp/underworld/
+          cp "UnderworldPlugin (2).java" src/main/java/smp/underworld/UnderworldPlugin.java
+          cp "Generator (1).java" src/main/java/smp/underworld/Generator.java
           cp plugin.yml src/main/resources/
           mvn -B package
       - uses: actions/upload-artifact@v4
