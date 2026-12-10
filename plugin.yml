@@ -1,0 +1,11 @@
+name: Underworld
+version: '1.0'
+main: smp.underworld.UnderworldPlugin
+api-version: '26.3'
+commands:
+  underworld:
+    usage: /underworld <tp|leave|hole|soul> [player]
+    permission: underworld.admin
+permissions:
+  underworld.admin:
+    default: op
