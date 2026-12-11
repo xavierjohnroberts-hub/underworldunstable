@@ -3,6 +3,8 @@ package smp.underworld;
 import java.util.*;
 import net.kyori.adventure.text.Component;
 import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.command.*;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.*;
@@ -34,6 +36,13 @@ public class UnderworldPlugin extends JavaPlugin implements Listener {
         under = new WorldCreator("underworld").environment(World.Environment.NETHER)
                 .generator(new Generator()).createWorld();
         getServer().getPluginManager().registerEvents(this, this);
+        if (!getConfig().getBoolean("sites-built")) {
+            for (int i = 0; i < SITES.length; i++) build(i);
+            getConfig().set("sites-built", true);
+            saveConfig();
+        }
+        getServer().getScheduler().runTaskTimer(this, this::ambush, 400, 400);
+        getServer().getScheduler().runTaskTimer(this, this::keepSmith, 100, 100);
         getServer().getScheduler().runTaskTimer(this, this::hallucinate, 200, 200);
     }
 
@@ -66,9 +75,9 @@ public class UnderworldPlugin extends JavaPlugin implements Listener {
         return !p.getUniqueId().toString().equals(owner);
     }
 
-    @EventHandler public void onBreak(BlockBreakEvent e) { if (locked(e.getPlayer())) e.setCancelled(true); }
-    @EventHandler public void onPlace(BlockPlaceEvent e) { if (locked(e.getPlayer())) e.setCancelled(true); }
-    @EventHandler public void onEmpty(PlayerBucketEmptyEvent e) { if (locked(e.getPlayer())) e.setCancelled(true); }
+    @EventHandler public void onBreak(BlockBreakEvent e) { if (locked(e.getPlayer()) || guarded(e.getBlock(), e.getPlayer())) e.setCancelled(true); }
+    @EventHandler public void onPlace(BlockPlaceEvent e) { if (locked(e.getPlayer()) || guarded(e.getBlock(), e.getPlayer())) e.setCancelled(true); }
+    @EventHandler public void onEmpty(PlayerBucketEmptyEvent e) { if (locked(e.getPlayer()) || guarded(e.getBlock(), e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void onFill(PlayerBucketFillEvent e) { if (locked(e.getPlayer())) e.setCancelled(true); }
     @EventHandler public void onBoom(EntityExplodeEvent e) { if (e.getEntity().getWorld() == under) e.blockList().clear(); }
     @EventHandler public void onBedBoom(BlockExplodeEvent e) { if (e.getBlock().getWorld() == under) e.blockList().clear(); }
@@ -152,6 +161,8 @@ public class UnderworldPlugin extends JavaPlugin implements Listener {
                 totem.setItemMeta(m);
                 p.getInventory().addItem(totem);
             }
+            case "fake" -> spawnFake(p);
+            case "sites" -> s.sendMessage("Forge 0 0 | Helmet -600 -600 | Chestplate 600 -600 | Leggings -600 600 | Boots 600 600 (all y 76)");
             case "armor" -> {
                 for (Material type : new Material[] {Material.NETHERITE_HELMET, Material.NETHERITE_CHESTPLATE,
                         Material.NETHERITE_LEGGINGS, Material.NETHERITE_BOOTS})
@@ -173,7 +184,11 @@ public class UnderworldPlugin extends JavaPlugin implements Listener {
         m.addEnchant(Enchantment.PROJECTILE_PROTECTION, 4, true);
         m.addEnchant(Enchantment.UNBREAKING, 3, true);
         m.addEnchant(Enchantment.MENDING, 1, true);
-        m.setTrim(new ArmorTrim(TrimMaterial.QUARTZ, TrimPattern.SILENCE));
+        TrimPattern pattern = type == Material.NETHERITE_HELMET || type == Material.NETHERITE_BOOTS
+                ? TrimPattern.DUNE : TrimPattern.TIDE;
+        TrimMaterial colour = type == Material.NETHERITE_HELMET || type == Material.NETHERITE_CHESTPLATE
+                ? TrimMaterial.EMERALD : TrimMaterial.NETHERITE;
+        m.setTrim(new ArmorTrim(colour, pattern));
         m.getPersistentDataContainer().set(new NamespacedKey(this, "keeper"), PersistentDataType.BOOLEAN, true);
         item.setItemMeta(m);
         return item;
@@ -185,6 +200,196 @@ public class UnderworldPlugin extends JavaPlugin implements Listener {
         ItemStack base = e.getInventory().getItem(1);
         if (base != null && base.hasItemMeta() && base.getItemMeta().getPersistentDataContainer()
                 .has(new NamespacedKey(this, "keeper"))) e.setResult(null);
+    }
+
+    // The Forge, then one monument per armor piece at the four corners.
+    private static final int[][] SITES = {{0, 0}, {-600, -600}, {600, -600}, {-600, 600}, {600, 600}};
+    private static final Material[] PIECES = {null, Material.NETHERITE_HELMET, Material.NETHERITE_CHESTPLATE,
+            Material.NETHERITE_LEGGINGS, Material.NETHERITE_BOOTS};
+
+    private void set(int x, int y, int z, Material m) {
+        under.getBlockAt(x, y, z).setType(m, false);
+    }
+
+    private void build(int i) {
+        int cx = SITES[i][0], cz = SITES[i][1];
+        // Stepped pyramid base, so players can walk up without placing blocks.
+        for (int k = 0; k <= 15; k++)
+            for (int x = -8 - k; x <= 8 + k; x++) for (int z = -8 - k; z <= 8 + k; z++)
+                set(cx + x, 75 - k, cz + z, Material.POLISHED_BLACKSTONE_BRICKS);
+        for (int x = -8; x <= 8; x++) for (int z = -8; z <= 8; z++)
+            for (int y = 76; y <= 92; y++) set(cx + x, y, cz + z, Material.AIR);
+        int top = i == 0 ? 83 : 88;
+        for (int x : new int[] {-5, 5}) for (int z : new int[] {-5, 5}) {
+            for (int y = 76; y <= top; y++) set(cx + x, y, cz + z, i == 0 ? Material.NETHER_BRICKS : Material.CRYING_OBSIDIAN);
+            set(cx + x, top + 1, cz + z, Material.SOUL_LANTERN);
+        }
+        if (i == 0) {
+            for (int x = -5; x <= 5; x++) for (int z = -5; z <= 5; z++) set(cx + x, 84, cz + z, Material.BLACKSTONE);
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) set(cx + x, 75, cz + z, Material.MAGMA_BLOCK);
+            set(cx - 3, 76, cz, Material.ANVIL);
+            set(cx + 3, 76, cz, Material.BLAST_FURNACE);
+        }
+        set(cx, 76, cz, Material.LODESTONE);
+    }
+
+    private boolean guarded(Block b, Player p) {
+        if (b.getWorld() != under || p.getGameMode() == GameMode.CREATIVE) return false;
+        for (int[] s : SITES)
+            if (Math.abs(b.getX() - s[0]) <= 23 && Math.abs(b.getZ() - s[1]) <= 23 && b.getY() >= 60 && b.getY() <= 93)
+                return true;
+        return false;
+    }
+
+    @EventHandler
+    public void onUse(PlayerInteractEvent e) {
+        Block b = e.getClickedBlock();
+        if (e.getAction() != Action.RIGHT_CLICK_BLOCK || e.getHand() != EquipmentSlot.HAND || b == null
+                || b.getWorld() != under || b.getType() != Material.LODESTONE || b.getY() != 76) return;
+        for (int i = 0; i < SITES.length; i++) {
+            if (b.getX() != SITES[i][0] || b.getZ() != SITES[i][1]) continue;
+            e.setCancelled(true);
+            Player p = e.getPlayer();
+            if (i == 0) {
+                p.sendMessage("Speak to the Smith.");
+                return;
+            }
+            String path = "claimed." + p.getUniqueId() + "." + i;
+            if (getConfig().getBoolean(path)) {
+                p.sendMessage("You have already claimed this piece.");
+                return;
+            }
+            p.getInventory().addItem(keeper(PIECES[i])).values()
+                    .forEach(left -> p.getWorld().dropItem(p.getLocation(), left));
+            getConfig().set(path, true);
+            saveConfig();
+        }
+    }
+
+    // The Smith's quests, in order. A null item means "defeat fake players".
+    private static final Material[] ITEMS = {Material.NETHER_STAR, null, Material.ECHO_SHARD, Material.HEAVY_CORE, Material.NETHERITE_SWORD};
+    private static final int[] AMOUNTS = {1, 10, 16, 1, 1};
+    private static final String[] TASKS = {"Bring me a Nether Star.", "Defeat 10 of the fake players.",
+            "Bring me 16 Echo Shards.", "Bring me a Heavy Core.", "Hold a netherite sword out to me."};
+    private Villager smith;
+
+    private void keepSmith() {
+        if (!under.isChunkLoaded(0, -1) || (smith != null && smith.isValid())) return;
+        smith = under.spawn(new Location(under, 0.5, 76, -2.5), Villager.class, v -> {
+            v.setProfession(Villager.Profession.WEAPONSMITH);
+            v.setAI(false);
+            v.setInvulnerable(true);
+            v.setPersistent(false);
+            v.addScoreboardTag("uw_smith");
+            v.customName(Component.text("Halastair, the Smith"));
+            v.setCustomNameVisible(true);
+        });
+    }
+
+    @EventHandler
+    public void onTalk(PlayerInteractEntityEvent e) {
+        if (!e.getRightClicked().getScoreboardTags().contains("uw_smith")) return;
+        e.setCancelled(true);
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        Player p = e.getPlayer();
+        String path = "quest." + p.getUniqueId(), kills = "kills." + p.getUniqueId();
+        int stage = getConfig().getInt(path);
+        if (stage >= TASKS.length) {
+            p.sendMessage("Smith: I have nothing more for you.");
+            return;
+        }
+        Material item = ITEMS[stage];
+        boolean done;
+        if (item == null) done = getConfig().getInt(kills) >= AMOUNTS[stage];
+        else if (item == Material.NETHERITE_SWORD) done = forge(p);
+        else done = p.getInventory().containsAtLeast(new ItemStack(item), AMOUNTS[stage]);
+        if (!done) {
+            String progress = item == null ? " (" + getConfig().getInt(kills) + "/" + AMOUNTS[stage] + ")" : "";
+            p.sendMessage("Smith: " + TASKS[stage] + progress);
+            return;
+        }
+        if (item != null && item != Material.NETHERITE_SWORD)
+            p.getInventory().removeItem(new ItemStack(item, AMOUNTS[stage]));
+        getConfig().set(path, stage + 1);
+        saveConfig();
+        p.sendMessage(stage + 1 < TASKS.length ? "Smith: Good. " + TASKS[stage + 1] : "Smith: Your blade is forged.");
+    }
+
+    private boolean forge(Player p) {
+        ItemStack sword = p.getInventory().getItemInMainHand();
+        NamespacedKey key = new NamespacedKey(this, "forged");
+        if (sword.getType() != Material.NETHERITE_SWORD
+                || sword.getItemMeta().getPersistentDataContainer().has(key)) return false;
+        ItemMeta m = sword.getItemMeta();
+        m.displayName(Component.text("Forged Blade"));
+        m.addEnchant(Enchantment.SHARPNESS, 7, true);
+        m.addEnchant(Enchantment.FIRE_ASPECT, 2, true);
+        m.addEnchant(Enchantment.LOOTING, 3, true);
+        m.addEnchant(Enchantment.UNBREAKING, 3, true);
+        m.addEnchant(Enchantment.MENDING, 1, true);
+        m.getPersistentDataContainer().set(key, PersistentDataType.BOOLEAN, true);
+        sword.setItemMeta(m);
+        p.getWorld().playSound(p.getLocation(), Sound.BLOCK_ANVIL_USE, 1f, 0.6f);
+        return true;
+    }
+
+    @EventHandler
+    public void onFakeDeath(EntityDeathEvent e) {
+        if (!e.getEntity().getScoreboardTags().contains("uw_fake")) return;
+        e.getDrops().clear();
+        Player killer = e.getEntity().getKiller();
+        if (killer == null || getConfig().getInt("quest." + killer.getUniqueId()) != 1) return;
+        String path = "kills." + killer.getUniqueId();
+        getConfig().set(path, getConfig().getInt(path) + 1);
+        saveConfig();
+    }
+
+    // Fake players: zombies wearing a real player's head and name.
+    private void ambush() {
+        for (Player p : under.getPlayers()) {
+            if (p.getGameMode() != GameMode.SURVIVAL && p.getGameMode() != GameMode.ADVENTURE) continue;
+            long near = p.getNearbyEntities(40, 20, 40).stream()
+                    .filter(x -> x.getScoreboardTags().contains("uw_fake")).count();
+            if (near < 3 && Math.random() < 0.5) spawnFake(p);
+        }
+    }
+
+    private void spawnFake(Player target) {
+        Random r = new Random();
+        List<UUID> faces = new ArrayList<>();
+        getConfig().getStringList("dead").forEach(id -> faces.add(UUID.fromString(id)));
+        Bukkit.getOnlinePlayers().forEach(o -> faces.add(o.getUniqueId()));
+        OfflinePlayer face = faces.isEmpty() ? target : Bukkit.getOfflinePlayer(faces.get(r.nextInt(faces.size())));
+        for (int attempt = 0; attempt < 20; attempt++) {
+            Location l = target.getLocation().add(r.nextInt(17) - 8, r.nextInt(7) - 3, r.nextInt(17) - 8);
+            Block feet = l.getBlock();
+            if (!feet.isPassable() || !feet.getRelative(0, 1, 0).isPassable()
+                    || !feet.getRelative(0, -1, 0).getType().isSolid()) continue;
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            SkullMeta meta = (SkullMeta) head.getItemMeta();
+            meta.setOwningPlayer(face);
+            head.setItemMeta(meta);
+            target.getWorld().spawn(feet.getLocation().add(0.5, 0, 0.5), Zombie.class, z -> {
+                z.setAdult();
+                z.setPersistent(false);
+                z.addScoreboardTag("uw_fake");
+                z.customName(Component.text(Objects.requireNonNullElse(face.getName(), "???")));
+                z.setCustomNameVisible(true);
+                var gear = z.getEquipment();
+                gear.setHelmet(head);
+                gear.setChestplate(new ItemStack(Material.IRON_CHESTPLATE));
+                gear.setLeggings(new ItemStack(Material.IRON_LEGGINGS));
+                gear.setBoots(new ItemStack(Material.IRON_BOOTS));
+                gear.setItemInMainHand(new ItemStack(Material.IRON_SWORD));
+                gear.setHelmetDropChance(0);
+                gear.setChestplateDropChance(0);
+                gear.setLeggingsDropChance(0);
+                gear.setBootsDropChance(0);
+                gear.setItemInMainHandDropChance(0);
+                z.setTarget(target);
+            });
+            return;
+        }
     }
 
     // A Soul grants building rights; it is not spent to save its owner.
