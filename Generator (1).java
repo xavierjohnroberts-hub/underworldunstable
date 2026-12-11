@@ -10,7 +10,7 @@ import org.bukkit.generator.WorldInfo;
 import org.bukkit.util.noise.SimplexNoiseGenerator;
 
 public class Generator extends ChunkGenerator {
-    enum Region { LAVA, BARREN, SNOW, MAZE, ISLANDS }
+    enum Region { LAVA, BARREN, SPIKES, SNOW, MAZE, ISLANDS }
 
     private static double noise(long seed, int x, int z, double scale) {
         return new SimplexNoiseGenerator(seed).noise(x / scale, z / scale);
@@ -19,9 +19,10 @@ public class Generator extends ChunkGenerator {
     static Region region(long seed, int x, int z) {
         double n = noise(seed, x, z, 600);
         if (n < -0.45) return Region.LAVA;
-        if (n < -0.1) return Region.BARREN;
-        if (n < 0.25) return Region.SNOW;
-        if (n < 0.55) return Region.MAZE;
+        if (n < -0.15) return Region.BARREN;
+        if (n < 0.08) return Region.SPIKES;
+        if (n < 0.3) return Region.SNOW;
+        if (n < 0.45) return Region.MAZE;
         return Region.ISLANDS;
     }
 
@@ -41,12 +42,24 @@ public class Generator extends ChunkGenerator {
             int top = 64 + (int) (h * 8);
             switch (region(s, wx, wz)) {
                 case LAVA -> {
-                    int island = 55 + (int) (h * 30);
                     d.setRegion(x, 30, z, x + 1, 40, z + 1, Material.BLACKSTONE);
-                    d.setRegion(x, 40, z, x + 1, 61, z + 1, Material.LAVA);
-                    if (island > 55) d.setRegion(x, 40, z, x + 1, island + 8, z + 1, Material.BASALT);
+                    if (noise(s + 6, wx, wz, 50) > 0.3) d.setRegion(x, 40, z, x + 1, 62, z + 1, Material.BLACKSTONE);
+                    else d.setRegion(x, 40, z, x + 1, 61, z + 1, Material.LAVA);
                 }
-                case BARREN -> d.setRegion(x, 30, z, x + 1, top, z + 1, Material.NETHERRACK);
+                case BARREN -> { // dark rolling hills, glowing-green fields, distant lamp posts
+                    int ground = 64 + (int) (h * 8);
+                    Material m = noise(s + 7, wx, wz, 18) > 0.3 ? Material.MUD : Material.SOUL_SOIL;
+                    if (noise(s + 8, wx, wz, 35) > 0.45) m = Material.MOSS_BLOCK;
+                    d.setRegion(x, 30, z, x + 1, ground, z + 1, m);
+                    if (Math.floorMod(wx, 48) == 7 && Math.floorMod(wz, 48) == 7) {
+                        d.setRegion(x, ground, z, x + 1, ground + 14, z + 1, Material.POLISHED_BLACKSTONE_WALL);
+                        d.setBlock(x, ground + 14, z, Material.VERDANT_FROGLIGHT);
+                    }
+                }
+                case SPIKES -> {
+                    d.setRegion(x, 30, z, x + 1, top, z + 1, noise(s + 7, wx, wz, 14) > 0.2 ? Material.MUD : Material.BLACKSTONE);
+                    spike(s, d, x, z, wx, wz, top);
+                }
                 case SNOW -> {
                     d.setRegion(x, 30, z, x + 1, top, z + 1, Material.STONE);
                     boolean trap = noise(s + 3, wx, wz, 9) > 0.7;
@@ -57,17 +70,33 @@ public class Generator extends ChunkGenerator {
                     d.setRegion(x, 30, z, x + 1, 64, z + 1, Material.DEEPSLATE);
                     if (wall(s, wx, wz)) d.setRegion(x, 64, z, x + 1, 76, z + 1, Material.MOSSY_COBBLESTONE);
                 }
-                case ISLANDS -> {
-                    double i = noise(s + 4, wx, wz, 40);
-                    if (i > 0.35) {
-                        int depth = (int) ((i - 0.35) * 30) + 1;
-                        d.setRegion(x, top - depth, z, x + 1, top, z + 1, Material.END_STONE);
+                case ISLANDS -> { // flat-topped rocks with ragged, tapering undersides
+                    double i = noise(s + 4, wx, wz, 34);
+                    if (i > 0.3) {
+                        int level = 64 + (int) (noise(s + 9, wx, wz, 120) * 10);
+                        int depth = 2 + (int) ((i - 0.3) * 28 + noise(s + 10, wx, wz, 6) * 2);
+                        d.setRegion(x, level - Math.max(1, depth), z, x + 1, level - 1, z + 1, Material.BLACKSTONE);
+                        d.setBlock(x, level - 1, z, i > 0.45 ? Material.SOUL_SOIL : Material.MUD);
+                        if (i > 0.6) spike(s, d, x, z, wx, wz, level);
                     }
                 }
             }
         }
         trees(s, r, cx, cz, d, hills);
         structure(s, cx, cz, d, hills, chasm);
+    }
+
+    // One tall green cone with a white tip in each 9x9 cell.
+    private void spike(long s, ChunkData d, int x, int z, int wx, int wz, int ground) {
+        long roll = hash(s + 11, Math.floorDiv(wx, 9), Math.floorDiv(wz, 9));
+        if (roll % 3 == 0) return;
+        int dx = Math.floorMod(wx, 9) - 3 - (int) (roll / 3 % 3);
+        int dz = Math.floorMod(wz, 9) - 3 - (int) (roll / 9 % 3);
+        int height = 8 + (int) (roll / 27 % 14);
+        int column = (int) (height * (1 - Math.sqrt(dx * dx + dz * dz) / 3.0));
+        if (column <= 0) return;
+        d.setRegion(x, ground, z, x + 1, ground + column, z + 1, Material.MOSS_BLOCK);
+        if (column > height * 0.6) d.setBlock(x, ground + column, z, Material.CALCITE);
     }
 
     // Every 6x6 cell opens either its north or west side, so the maze is always solvable.
@@ -106,7 +135,7 @@ public class Generator extends ChunkGenerator {
         if (roll % 8 != 0) return;
         int wx = cx * 16 + 8, wz = cz * 16 + 8;
         Region region = region(s, wx, wz);
-        if (region == Region.MAZE || Math.abs(chasm.noise(wx / 250.0, wz / 250.0)) < 0.1) return;
+        if (region == Region.MAZE || region == Region.SPIKES || Math.abs(chasm.noise(wx / 250.0, wz / 250.0)) < 0.1) return;
         int pick = (int) ((roll / 8) % 4);
         int y = 64 + (int) (hills.noise(wx / 70.0, wz / 70.0) * 8);
         if (region == Region.LAVA) y = 64;
@@ -138,7 +167,8 @@ public class Generator extends ChunkGenerator {
             }
             case LAVA -> {
                 if (pick < 2) obelisk(d, y, Material.POLISHED_BLACKSTONE_BRICKS, Material.CRYING_OBSIDIAN);
-                else keep(d, y);
+                else if (pick == 2) keep(d, y);
+                else mossTower(d, y);
             }
             case ISLANDS -> {
                 if (pick < 2) obelisk(d, y, Material.PURPUR_PILLAR, Material.AMETHYST_BLOCK);
@@ -146,6 +176,16 @@ public class Generator extends ChunkGenerator {
             }
             default -> { }
         }
+    }
+
+    private void mossTower(ChunkData d, int y) {
+        for (int level = 0; level < 4; level++) {
+            int base = y + 1 + level * 4;
+            box(d, 5, base, 5, 10, base + 2, 10, Material.MOSSY_STONE_BRICKS);
+            box(d, 6, base, 6, 9, base + 2, 9, Material.AIR);
+            box(d, 4, base + 3, 4, 11, base + 3, 11, Material.MOSS_BLOCK);
+        }
+        box(d, 7, y + 1, 5, 8, y + 2, 5, Material.AIR);
     }
 
     private void ribcage(ChunkData d, int y) {
@@ -256,16 +296,16 @@ public class Generator extends ChunkGenerator {
             @Override
             public Biome getBiome(WorldInfo w, int x, int y, int z) {
                 return switch (region(w.getSeed(), x, z)) {
-                    case LAVA -> Biome.BASALT_DELTAS;
-                    case BARREN -> Biome.NETHER_WASTES;
-                    case SNOW -> Biome.SOUL_SAND_VALLEY;
+                    case LAVA -> Biome.NETHER_WASTES;
+                    case BARREN -> Biome.SOUL_SAND_VALLEY;
+                    case SPIKES, SNOW -> Biome.SOUL_SAND_VALLEY;
                     case MAZE -> Biome.WARPED_FOREST;
-                    case ISLANDS -> Biome.THE_VOID;
+                    case ISLANDS -> Biome.SOUL_SAND_VALLEY;
                 };
             }
             @Override
             public List<Biome> getBiomes(WorldInfo w) {
-                return List.of(Biome.BASALT_DELTAS, Biome.NETHER_WASTES, Biome.SOUL_SAND_VALLEY, Biome.WARPED_FOREST, Biome.THE_VOID);
+                return List.of(Biome.NETHER_WASTES, Biome.SOUL_SAND_VALLEY, Biome.WARPED_FOREST);
             }
         };
     }
